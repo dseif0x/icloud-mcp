@@ -248,6 +248,12 @@ def main() -> None:
 
     add_upload_route(app, cfg, mcp._icloud_store)
 
+    if cfg.plugin_enabled:
+        from . import plugin
+        plugin.start(cfg)
+    elif cfg.plugin_url or cfg.plugin_token:
+        log.warning("plugin mode off: needs both AGENTS_OPERATOR_URL and AGENTS_OPERATOR_PLUGIN_TOKEN")
+
     log.info("icloud-mcp listening on %s:%s (mcp at /mcp)", cfg.host, cfg.port)
     log.info("tools disabled: %s", ", ".join(cfg.disabled_tools) or "none")
     uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="info")
