@@ -88,6 +88,44 @@ Any MCP client that supports a remote HTTP server, e.g.:
   "headers": { "Authorization": "Bearer <MCP_BEARER_TOKEN>" } }
 ```
 
+## agents-operator plugin
+
+With `AGENTS_OPERATOR_URL` and `AGENTS_OPERATOR_PLUGIN_TOKEN` set, icloud-mcp
+is also an [agents-operator](https://github.com/dseif0x/agents-operator)
+plugin (contract: `docs/PLUGINS.md` there): it registers as `icloud`
+("iCloud"), re-sends its manifest every 10 minutes as the heartbeat, and pushes
+events the hub's routines (trigger `plugin`) turn into agent work. Without the
+two variables nothing changes: a plain MCP server with the same tools, port
+and settings.
+
+| Event | When | `data` |
+|---|---|---|
+| `mail.received` | a new message in a watched folder (IMAP IDLE on the first folder, every folder polled) | `folder`, `uid`, `message_id`, `from`, `to`, `cc`, `subject`, `date`, `has_attachments`, `attachment_names` |
+| `calendar.event.created` / `.updated` / `.deleted` | an event in one of the account's event calendars changed (CalDAV poll, UID + ETag) | `calendar`, `uid`, `summary`, `start`, `end`, `location`, `change` |
+
+Mail events carry `From/To/Subject/Date` and the first 4000 characters of the
+plain-text body (HTML stripped when there is no text part) as `text`; mail is
+only examined (`BODY.PEEK`), never marked as seen. Only what arrives after the
+start is sent: the mail cursor begins at each folder's UIDNEXT, the first
+calendar poll is just a snapshot. Delivery is at least once (the cursor moves
+once the hub has the events; `dedupe_key` = `mail:<Message-ID>`, or
+`mail:<folder>:<UIDVALIDITY>:<UID>` without one, and `cal:<uid>:<etag>` /
+`cal:<uid>:deleted:<etag>`). Watcher errors are logged and retried with a
+backoff; they never stop the MCP server.
+
+| Var | Default |
+|---|---|
+| `AGENTS_OPERATOR_URL` | — (the hub, e.g. `http://agents-operator.agents-operator.svc`) |
+| `AGENTS_OPERATOR_PLUGIN_TOKEN` | — (the plugin's token from the hub) |
+| `PLUGIN_EVENTS` | `mail,calendar` (which watchers run) |
+| `PLUGIN_MAIL_FOLDERS` | `INBOX` (comma-separated) |
+| `PLUGIN_MAIL_POLL_SECONDS` | `60` (polling fallback / IDLE renewal) |
+| `PLUGIN_CALENDAR_POLL_SECONDS` | `300` |
+| `PLUGIN_MCP_URL` | — (the URL agent sessions reach `/mcp` at, e.g. `http://icloud-mcp.mcp:8080/mcp`; sent in the manifest together with `MCP_BEARER_TOKEN`, so the hub offers this server to the owner's agents; omitted when unset) |
+
+`icloud_mcp/plugin_client.py` is a dependency-free client for the contract
+(register, heartbeat, emit with retries) that other plugins can copy as is.
+
 ## Security notes
 
 - An app-specific password grants broad iCloud access (mail/calendar/contacts)
@@ -95,5 +133,8 @@ Any MCP client that supports a remote HTTP server, e.g.:
 - Keep the Apple password only in the server's secret — clients never see it.
 - The bearer token is the only thing standing in front of your mailbox; treat it
   like a password and serve the endpoint on a trusted network.
+- In plugin mode, mail and calendar content goes to the hub (other people can
+  write it: the hub hands it to agents as untrusted data). With `PLUGIN_MCP_URL`
+  set, the hub also gets `MCP_BEARER_TOKEN`.
 
 See [`deploy/`](deploy/) for example Kubernetes manifests.

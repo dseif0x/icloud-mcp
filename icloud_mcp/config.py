@@ -31,6 +31,20 @@ class Config:
     disabled_tools: tuple[str, ...] = ()
     host: str = "0.0.0.0"
     port: int = 8080
+    # agents-operator plugin mode (see plugin.py): only when both URL and
+    # token are set; otherwise icloud-mcp is a plain MCP server.
+    plugin_url: str = ""
+    plugin_token: str = ""
+    plugin_events: tuple[str, ...] = ("mail", "calendar")
+    plugin_mail_folders: tuple[str, ...] = ("INBOX",)
+    plugin_mail_poll_seconds: int = 60
+    plugin_calendar_poll_seconds: int = 300
+    # The URL agent sessions reach this server's /mcp at (sent in the manifest).
+    plugin_mcp_url: str = ""
+
+    @property
+    def plugin_enabled(self) -> bool:
+        return bool(self.plugin_url and self.plugin_token)
 
     @staticmethod
     def from_env() -> "Config":
@@ -40,9 +54,10 @@ class Config:
                 raise SystemExit(f"missing required env var {name}")
             return v
 
-        disabled = tuple(
-            t.strip() for t in os.environ.get("ICLOUD_MCP_DISABLED_TOOLS", "").split(",") if t.strip()
-        )
+        def csv(name: str, default: str = "") -> tuple[str, ...]:
+            return tuple(t.strip() for t in os.environ.get(name, default).split(",") if t.strip())
+
+        disabled = csv("ICLOUD_MCP_DISABLED_TOOLS")
         apple_id = req("APPLE_ID")
         imap_email = (os.environ.get("IMAP_EMAIL", "").strip()
                       or os.environ.get("MAIL_FROM", "").strip() or apple_id)
@@ -66,4 +81,11 @@ class Config:
             disabled_tools=disabled,
             host=os.environ.get("HOST", "0.0.0.0"),
             port=int(os.environ.get("PORT", "8080")),
+            plugin_url=os.environ.get("AGENTS_OPERATOR_URL", "").strip(),
+            plugin_token=os.environ.get("AGENTS_OPERATOR_PLUGIN_TOKEN", "").strip(),
+            plugin_events=tuple(e.lower() for e in csv("PLUGIN_EVENTS", "mail,calendar")),
+            plugin_mail_folders=csv("PLUGIN_MAIL_FOLDERS", "INBOX") or ("INBOX",),
+            plugin_mail_poll_seconds=int(os.environ.get("PLUGIN_MAIL_POLL_SECONDS", "60")),
+            plugin_calendar_poll_seconds=int(os.environ.get("PLUGIN_CALENDAR_POLL_SECONDS", "300")),
+            plugin_mcp_url=os.environ.get("PLUGIN_MCP_URL", "").strip(),
         )
