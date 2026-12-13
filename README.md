@@ -24,6 +24,7 @@ place and clients only hold the server URL + token.
 | `mail_list_folders` | List IMAP folders |
 | `mail_search` | Search a folder (unseen / since / from / subject / text) |
 | `mail_get` | Fetch a full message (body + attachment list) |
+| `mail_get_attachment` | Download one attachment of a message (by `name` or `index`); held in memory for `GET /attachments/<id>`, or returned base64 with `inline=True` |
 | `mail_send` | Send a plain-text email (logged with its Message-ID; a copy goes to the Sent folder, like a mail client would store it); optional `from_address` (default or a configured alias) and `attachment_ids` (files uploaded to `POST /attachments`) |
 | `mail_senders` | The From addresses `mail_send` accepts |
 
@@ -76,6 +77,13 @@ docker run -p 8080:8080 -e APPLE_ID=... -e APPLE_APP_PW=... -e MCP_BEARER_TOKEN=
   ```bash
   curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/pdf" \
        --data-binary @invoice.pdf "http://icloud-mcp.mcp:8080/attachments?filename=invoice.pdf"
+  ```
+- `GET /attachments/<id>` — download a stored attachment's raw bytes (same bearer
+  token): either a file uploaded for `mail_send`, or one fetched from a message by
+  `mail_get_attachment`. The id comes from the tool/upload result; files expire
+  after `ATTACHMENT_TTL_SECONDS`. `-OJ` saves it under its original name.
+  ```bash
+  curl -H "Authorization: Bearer $TOKEN" -OJ "http://icloud-mcp.mcp:8080/attachments/<id>"
   ```
 - `GET /healthz` — unauthenticated liveness/readiness probe
 

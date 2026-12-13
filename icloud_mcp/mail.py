@@ -87,6 +87,43 @@ class MailClient:
                 }
         raise ValueError(f"message uid {uid} not found in {folder}")
 
+    def get_attachment(
+        self, uid: str, *, folder: str = "INBOX", name: str | None = None, index: int | None = None
+    ) -> tuple[str, str, bytes]:
+        """Return (filename, content_type, data) for one attachment of a message.
+        Identify it by `name` (its file name, case-insensitive, as listed by
+        mail_get) or by 0-based `index`; if neither is given and the message has
+        exactly one attachment, that one is returned."""
+        with self._box() as mb:
+            mb.folder.set(folder)
+            for msg in mb.fetch(AND(uid=uid), mark_seen=False, bulk=False):
+                atts = list(msg.attachments)
+                if not atts:
+                    raise ValueError(f"message uid {uid} has no attachments")
+                chosen = None
+                if name is not None:
+                    want = name.strip().lower()
+                    matches = [a for a in atts if (a.filename or "").lower() == want]
+                    if not matches:
+                        have = ", ".join(a.filename or "(unnamed)" for a in atts)
+                        raise ValueError(f"no attachment named {name!r}; the message has: {have}")
+                    if len(matches) > 1:
+                        raise ValueError(f"{len(matches)} attachments are named {name!r}; use index instead")
+                    chosen = matches[0]
+                elif index is not None:
+                    if index < 0 or index >= len(atts):
+                        raise ValueError(f"index {index} out of range (0..{len(atts) - 1})")
+                    chosen = atts[index]
+                elif len(atts) == 1:
+                    chosen = atts[0]
+                else:
+                    have = ", ".join(f"[{i}] {a.filename or '(unnamed)'}" for i, a in enumerate(atts))
+                    raise ValueError(f"message has {len(atts)} attachments; pass name or index: {have}")
+                return (chosen.filename or "attachment",
+                        chosen.content_type or "application/octet-stream",
+                        chosen.payload)
+        raise ValueError(f"message uid {uid} not found in {folder}")
+
     def allowed_from(self) -> list[str]:
         """The From addresses send() accepts: MAIL_FROM plus MAIL_FROM_ALIASES."""
         seen: list[str] = []
