@@ -9,7 +9,7 @@ import uvicorn
 from mcp.server.fastmcp import FastMCP
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 
 from .attachments import AttachmentStore
 from .calendar import CalendarClient
@@ -176,6 +176,37 @@ def build(cfg: Config, store: AttachmentStore | None = None) -> FastMCP:
             """Fetch a full message by UID: headers, body text/html, attachment list."""
             return mail.get(uid, folder=folder, mark_seen=mark_seen)
 
+    if enabled("mail_get_attachment"):
+        @mcp.tool()
+        def mail_get_attachment(uid: str, folder: str = "INBOX", name: str | None = None,
+                                index: int | None = None, inline: bool = False) -> dict:
+            """Download one attachment of a received message (by UID, as listed by
+            mail_search/mail_get). Pick the attachment with `name` (the file name
+            from mail_get's attachment list) or 0-based `index`; omit both when the
+            message has exactly one attachment.
+
+            Default: the file is held in memory (the same store as uploads, ~1 h)
+            and the result gives its `id`, `filename`, `size`, `content_type` and a
+            `download` curl template - fetch the raw bytes (binary stays out of the
+            conversation) with
+              curl -H "Authorization: Bearer <token>" -OJ "http://icloud-mcp.mcp:8080/attachments/<id>"
+            Set inline=True to instead get the bytes back base64-encoded in
+            `content_b64` (small files only)."""
+            filename, ctype, data = mail.get_attachment(uid, folder=folder, name=name, index=index)
+            if inline:
+                limit = 256 * 1024
+                if len(data) > limit:
+                    raise ValueError(f"attachment is {len(data)} bytes, too large for inline (max {limit}); "
+                                     "call again with inline=False to download it over HTTP")
+                import base64
+                return {"filename": filename, "content_type": ctype, "size": len(data),
+                        "content_b64": base64.b64encode(data).decode("ascii")}
+            meta = store.put(filename, ctype, data)
+            meta["content_type"] = ctype
+            meta["download"] = ('curl -H "Authorization: Bearer <token>" -OJ '
+                                f'"http://icloud-mcp.mcp:8080/attachments/{meta["id"]}"')
+            return meta
+
     if enabled("mail_send"):
         @mcp.tool()
         def mail_send(to: list[str], subject: str, body: str, cc: list[str] | None = None,
@@ -233,6 +264,22 @@ def add_upload_route(app, cfg: Config, store: AttachmentStore) -> None:
     app.add_route("/attachments", upload, methods=["POST"])
 
 
+def add_download_route(app, cfg: Config, store: AttachmentStore) -> None:
+    """GET /attachments/{id} (behind BearerAuth like /mcp): streams back the raw
+    bytes of a stored attachment - either one uploaded for mail_send, or one
+    fetched from a message by mail_get_attachment."""
+
+    async def download(req: Request):
+        try:
+            a = store.get(req.path_params["aid"])
+        except KeyError as e:
+            return JSONResponse({"error": str(e)}, status_code=404)
+        return Response(a.data, media_type=a.content_type,
+                        headers={"Content-Disposition": f'attachment; filename="{a.filename}"'})
+
+    app.add_route("/attachments/{aid}", download, methods=["GET"])
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     cfg = Config.from_env()
@@ -247,6 +294,7 @@ def main() -> None:
     app.add_route("/healthz", healthz, methods=["GET"])
 
     add_upload_route(app, cfg, mcp._icloud_store)
+    add_download_route(app, cfg, mcp._icloud_store)
 
     if cfg.plugin_enabled:
         from . import plugin
